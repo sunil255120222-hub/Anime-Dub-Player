@@ -13,6 +13,7 @@ import androidx.media3.ui.PlayerView
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.mlkit.nl.translate.DownloadConditions
 
 class MainActivity : AppCompatActivity() {
 
@@ -63,6 +64,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun translateJapaneseToHindi(
+    text: String,
+    onResult: (String) -> Unit
+) {
+    val options = TranslatorOptions.Builder()
+        .setSourceLanguage(TranslateLanguage.JAPANESE)
+        .setTargetLanguage(TranslateLanguage.HINDI)
+        .build()
+
+    val translator = Translation.getClient(options)
+    val conditions = DownloadConditions.Builder().build()
+
+    translator.downloadModelIfNeeded(conditions)
+        .addOnSuccessListener {
+            translator.translate(text)
+                .addOnSuccessListener { result ->
+                    onResult(result)
+                    translator.close()
+                }
+                .addOnFailureListener { error ->
+                    onResult("Translation failed: ${error.localizedMessage}")
+                    translator.close()
+                }
+        }
+        .addOnFailureListener { error ->
+            onResult("Model download failed: ${error.localizedMessage}")
+            translator.close()
+        }
+    }
+    
     override fun onStop() {
         super.onStop()
         player?.release()
