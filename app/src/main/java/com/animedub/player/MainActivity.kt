@@ -40,7 +40,6 @@ class MainActivity : AppCompatActivity() {
 
     private var isScanning = false
     private var lastSubtitle = ""
-    private var blankCount = 0
 
     private val recognizer by lazy {
         TextRecognition.getClient(
@@ -120,6 +119,7 @@ class MainActivity : AppCompatActivity() {
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
+
                 val languageResult =
                     tts?.setLanguage(Locale("hi", "IN"))
 
@@ -168,6 +168,7 @@ class MainActivity : AppCompatActivity() {
                             "Hindi voice not available."
                         }
                 }
+
             } else {
                 runOnUiThread {
                     resultText.text = "TTS initialization failed."
@@ -176,14 +177,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun cleanSubtitleText(rawText: String): String {
+
+        val ignoredWords = listOf(
+            "telegram",
+            "t.me",
+            "telegram.me"
+        )
+
+        return rawText.lines()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotEmpty() &&
+                !line.startsWith("@") &&
+                ignoredWords.none {
+                    line.contains(it, ignoreCase = true)
+                }
+            }
+            .joinToString(" ")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+    }
+
     private fun playVideo(uri: Uri) {
+
         handler.removeCallbacks(scanTask)
         tts?.stop()
         player?.volume = 1f
         player?.release()
 
         lastSubtitle = ""
-        blankCount = 0
         isScanning = false
 
         player = ExoPlayer.Builder(this).build().also { p ->
@@ -191,7 +214,9 @@ class MainActivity : AppCompatActivity() {
             playerView.player = p
 
             p.addListener(object : Player.Listener {
+
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+
                     if (isPlaying) {
                         handler.removeCallbacks(scanTask)
                         handler.post(scanTask)
@@ -212,18 +237,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun scanSubtitle() {
+
         val currentPlayer = player ?: return
         val uri = videoUri ?: return
 
         if (!currentPlayer.isPlaying || isScanning) return
 
         isScanning = true
+
         val positionUs = currentPlayer.currentPosition * 1000L
 
         executor.execute {
+
             val retriever = MediaMetadataRetriever()
 
             try {
+
                 retriever.setDataSource(this, uri)
 
                 val frame = retriever.getFrameAtTime(
@@ -239,13 +268,14 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val top = (frame.height * 0.55f).toInt()
+                val bottom = (frame.height * 0.88f).toInt()
 
                 val crop = Bitmap.createBitmap(
                     frame,
                     0,
                     top,
                     frame.width,
-                    frame.height - top
+                    bottom - top
                 )
 
                 frame.recycle()
@@ -253,53 +283,53 @@ class MainActivity : AppCompatActivity() {
                 val inputImage = InputImage.fromBitmap(crop, 0)
 
                 recognizer.process(inputImage)
+
                     .addOnSuccessListener { visionText ->
 
-                        val detectedText = visionText.text.trim()
+                        val detectedText =
+                            cleanSubtitleText(visionText.text)
 
                         val normalized = detectedText
                             .replace("\\s+".toRegex(), " ")
                             .trim()
 
-                        if (normalized.isEmpty()) {
-                            blankCount++
+                        if (
+                            normalized.isNotEmpty() &&
+                            normalized != lastSubtitle
+                        ) {
 
-                            if (blankCount >= 2) {
-                                lastSubtitle = ""
-                            }
-                        } else {
-                            blankCount = 0
+                            lastSubtitle = normalized
 
-                            if (normalized != lastSubtitle) {
-                                lastSubtitle = normalized
+                            resultText.text =
+                                "Subtitle detected:\n$detectedText\n\nSpeaking..."
 
-                                resultText.text =
-                                    "Subtitle detected:\n$detectedText\n\nSpeaking..."
+                            if (ttsReady) {
 
-                                if (ttsReady) {
-                                    val speakResult = tts?.speak(
-                                        detectedText,
-                                        TextToSpeech.QUEUE_FLUSH,
-                                        null,
-                                        "automatic_subtitle"
-                                    )
+                                val speakResult = tts?.speak(
+                                    detectedText,
+                                    TextToSpeech.QUEUE_FLUSH,
+                                    null,
+                                    "automatic_subtitle"
+                                )
 
-                                    if (speakResult == TextToSpeech.ERROR) {
-                                        player?.volume = 1f
-                                        resultText.append("\nTTS error.")
-                                    }
-                                } else {
-                                    resultText.append(
-                                        "\nHindi TTS is not ready."
-                                    )
+                                if (speakResult == TextToSpeech.ERROR) {
+                                    player?.volume = 1f
+                                    resultText.append("\nTTS error.")
                                 }
+
+                            } else {
+                                resultText.append(
+                                    "\nHindi TTS is not ready."
+                                )
                             }
                         }
 
                         crop.recycle()
                         isScanning = false
                     }
+
                     .addOnFailureListener { error ->
+
                         crop.recycle()
                         isScanning = false
 
@@ -308,11 +338,13 @@ class MainActivity : AppCompatActivity() {
                     }
 
             } catch (error: Exception) {
+
                 runOnUiThread {
                     isScanning = false
                     resultText.text =
                         "Scan error: ${error.localizedMessage}"
                 }
+
             } finally {
                 retriever.release()
             }
@@ -320,19 +352,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+
         handler.removeCallbacks(scanTask)
         tts?.stop()
         player?.volume = 1f
         player?.release()
         player = null
+
         super.onStop()
     }
 
     override fun onDestroy() {
+
         handler.removeCallbacksAndMessages(null)
         tts?.shutdown()
         recognizer.close()
         executor.shutdown()
+
         super.onDestroy()
     }
 }
