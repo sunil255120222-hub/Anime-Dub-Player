@@ -15,6 +15,7 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.common.model.DownloadConditions
 import android.widget.TextView
+import android.widget.EditText
 
 class MainActivity : AppCompatActivity() {
 
