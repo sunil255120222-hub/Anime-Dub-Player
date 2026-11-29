@@ -8,7 +8,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.EditText
-import android.view.inputmethod.EditorInfo
 import android.text.InputType
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -21,6 +20,14 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.common.model.DownloadConditions
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        init {
+            System.loadLibrary("native-lib")
+        }
+    }
+
+    private external fun stringFromJNI(): String
 
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
@@ -45,6 +52,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 videoPicker.launch(arrayOf("video/*"))
             }
+        }
+
+        val nativeText = TextView(this).apply {
+            text = stringFromJNI()
+            textSize = 16f
         }
 
         val japaneseInput = EditText(this).apply {
@@ -90,6 +102,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         layout.addView(selectButton)
+        layout.addView(nativeText)
         layout.addView(japaneseInput)
         layout.addView(translateButton)
         layout.addView(resultText)
@@ -129,16 +142,12 @@ class MainActivity : AppCompatActivity() {
                         translator.close()
                     }
                     .addOnFailureListener { error ->
-                        onResult(
-                            "Translation failed: ${error.localizedMessage}"
-                        )
+                        onResult("Translation failed: ${error.localizedMessage}")
                         translator.close()
                     }
             }
             .addOnFailureListener { error ->
-                onResult(
-                    "Model download failed: ${error.localizedMessage}"
-                )
+                onResult("Model download failed: ${error.localizedMessage}")
                 translator.close()
             }
     }
