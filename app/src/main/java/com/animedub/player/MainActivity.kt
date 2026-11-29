@@ -13,7 +13,7 @@ import androidx.media3.ui.PlayerView
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
-import com.google.mlkit.nl.translate.DownloadConditions
+import com.google.mlkit.common.model.DownloadConditions
 
 class MainActivity : AppCompatActivity() {
 
