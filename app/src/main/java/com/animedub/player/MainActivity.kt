@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -46,6 +47,7 @@ class MainActivity : AppCompatActivity() {
         ) { uri: Uri? ->
             uri?.let {
                 videoUri = it
+
                 try {
                     contentResolver.takePersistableUriPermission(
                         it,
@@ -53,30 +55,13 @@ class MainActivity : AppCompatActivity() {
                     )
                 } catch (_: Exception) {
                 }
+
                 playVideo(it)
             }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(Locale("hi", "IN"))
-                ttsReady =
-                    result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
-
-                runOnUiThread {
-                    if (ttsReady) {
-                        resultText.text = "Hindi speech is ready."
-                    } else {
-                        resultText.text =
-                            "Hindi voice not available. Install Hindi voice data in phone settings."
-                    }
-                }
-            }
-        }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -101,6 +86,7 @@ class MainActivity : AppCompatActivity() {
             text = "Stop Voice"
             setOnClickListener {
                 tts?.stop()
+                player?.volume = 1f
             }
         }
 
@@ -125,6 +111,63 @@ class MainActivity : AppCompatActivity() {
         layout.addView(playerView)
 
         setContentView(layout)
+
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+
+                val result = tts?.setLanguage(Locale("hi", "IN"))
+
+                ttsReady =
+                    result != TextToSpeech.LANG_MISSING_DATA &&
+                    result != TextToSpeech.LANG_NOT_SUPPORTED
+
+                tts?.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+
+                        override fun onStart(utteranceId: String?) {
+                            runOnUiThread {
+                                player?.volume = 0.1f
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            runOnUiThread {
+                                player?.volume = 1f
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            runOnUiThread {
+                                player?.volume = 1f
+                            }
+                        }
+
+                        override fun onStop(
+                            utteranceId: String?,
+                            interrupted: Boolean
+                        ) {
+                            runOnUiThread {
+                                player?.volume = 1f
+                            }
+                        }
+                    }
+                )
+
+                runOnUiThread {
+                    resultText.text =
+                        if (ttsReady) {
+                            "Hindi speech is ready."
+                        } else {
+                            "Hindi voice not available. Install Hindi voice data."
+                        }
+                }
+            } else {
+                runOnUiThread {
+                    resultText.text = "TTS initialization failed."
+                }
+            }
+        }
     }
 
     private fun playVideo(uri: Uri) {
@@ -132,6 +175,7 @@ class MainActivity : AppCompatActivity() {
 
         player = ExoPlayer.Builder(this).build().also {
             playerView.player = it
+            it.volume = 1f
             it.setMediaItem(MediaItem.fromUri(uri))
             it.prepare()
             it.play()
@@ -176,6 +220,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val top = (frame.height * 0.55f).toInt()
+
                 val crop = Bitmap.createBitmap(
                     frame,
                     0,
@@ -188,6 +233,7 @@ class MainActivity : AppCompatActivity() {
 
                 recognizer.process(inputImage)
                     .addOnSuccessListener { visionText ->
+
                         val text = visionText.text.trim()
 
                         if (text.isEmpty()) {
@@ -197,12 +243,17 @@ class MainActivity : AppCompatActivity() {
                                 "Detected:\n\n$text\n\nSpeaking..."
 
                             if (ttsReady) {
-                                tts?.speak(
+                                val speakResult = tts?.speak(
                                     text,
                                     TextToSpeech.QUEUE_FLUSH,
                                     null,
                                     "subtitle_voice"
                                 )
+
+                                if (speakResult == TextToSpeech.ERROR) {
+                                    player?.volume = 1f
+                                    resultText.append("\nTTS error.")
+                                }
                             } else {
                                 resultText.append(
                                     "\nHindi TTS voice is not ready."
@@ -215,6 +266,7 @@ class MainActivity : AppCompatActivity() {
                     .addOnFailureListener { error ->
                         resultText.text =
                             "OCR failed: ${error.localizedMessage}"
+                        player?.volume = 1f
                         ocrButton.isEnabled = true
                     }
 
@@ -222,6 +274,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     resultText.text =
                         "Error: ${error.localizedMessage}"
+                    player?.volume = 1f
                     ocrButton.isEnabled = true
                 }
             } finally {
@@ -231,16 +284,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        super.onStop()
         tts?.stop()
+        player?.volume = 1f
         player?.release()
         player = null
+        super.onStop()
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         tts?.shutdown()
         recognizer.close()
         executor.shutdown()
+        super.onDestroy()
     }
 }
