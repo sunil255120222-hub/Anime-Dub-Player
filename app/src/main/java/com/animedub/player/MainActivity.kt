@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.ViewGroup
@@ -14,6 +16,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.google.mlkit.vision.common.InputImage
@@ -31,14 +34,25 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var resultText: TextView
-    private lateinit var ocrButton: Button
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var isScanning = false
+    private var lastSubtitle = ""
+    private var blankCount = 0
 
     private val recognizer by lazy {
         TextRecognition.getClient(
             TextRecognizerOptions.DEFAULT_OPTIONS
         )
+    }
+
+    private val scanTask = object : Runnable {
+        override fun run() {
+            scanSubtitle()
+            handler.postDelayed(this, 650L)
+        }
     }
 
     private val videoPicker =
@@ -75,13 +89,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        ocrButton = Button(this).apply {
-            text = "Read Subtitles & Speak"
-            setOnClickListener {
-                readSubtitles()
-            }
-        }
-
         val stopButton = Button(this).apply {
             text = "Stop Voice"
             setOnClickListener {
@@ -91,7 +98,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         resultText = TextView(this).apply {
-            text = "Select a video to begin."
+            text = "Select a video. Subtitles will be read automatically."
             textSize = 18f
             setPadding(8, 16, 8, 16)
         }
@@ -105,7 +112,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         layout.addView(selectButton)
-        layout.addView(ocrButton)
         layout.addView(stopButton)
         layout.addView(resultText)
         layout.addView(playerView)
@@ -114,12 +120,12 @@ class MainActivity : AppCompatActivity() {
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-
-                val result = tts?.setLanguage(Locale("hi", "IN"))
+                val languageResult =
+                    tts?.setLanguage(Locale("hi", "IN"))
 
                 ttsReady =
-                    result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
+                    languageResult != TextToSpeech.LANG_MISSING_DATA &&
+                    languageResult != TextToSpeech.LANG_NOT_SUPPORTED
 
                 tts?.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
@@ -157,9 +163,9 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     resultText.text =
                         if (ttsReady) {
-                            "Hindi speech is ready."
+                            "Hindi voice ready. Select a video."
                         } else {
-                            "Hindi voice not available. Install Hindi voice data."
+                            "Hindi voice not available."
                         }
                 }
             } else {
@@ -171,34 +177,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playVideo(uri: Uri) {
+        handler.removeCallbacks(scanTask)
+        tts?.stop()
+        player?.volume = 1f
         player?.release()
 
-        player = ExoPlayer.Builder(this).build().also {
-            playerView.player = it
-            it.volume = 1f
-            it.setMediaItem(MediaItem.fromUri(uri))
-            it.prepare()
-            it.play()
+        lastSubtitle = ""
+        blankCount = 0
+        isScanning = false
+
+        player = ExoPlayer.Builder(this).build().also { p ->
+
+            playerView.player = p
+
+            p.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) {
+                        handler.removeCallbacks(scanTask)
+                        handler.post(scanTask)
+                    } else {
+                        handler.removeCallbacks(scanTask)
+                    }
+                }
+            })
+
+            p.volume = 1f
+            p.setMediaItem(MediaItem.fromUri(uri))
+            p.prepare()
+            p.play()
         }
 
         resultText.text =
-            "Wait for a subtitle, then press Read Subtitles & Speak."
+            "Video playing. Automatically detecting subtitles..."
     }
 
-    private fun readSubtitles() {
-        val uri = videoUri
-
-        if (uri == null) {
-            resultText.text = "Please select a video first."
-            return
-        }
-
+    private fun scanSubtitle() {
         val currentPlayer = player ?: return
+        val uri = videoUri ?: return
 
-        ocrButton.isEnabled = false
-        resultText.text = "Reading subtitles..."
+        if (!currentPlayer.isPlaying || isScanning) return
 
-        val positionUs = currentPlayer.currentPosition * 1000
+        isScanning = true
+        val positionUs = currentPlayer.currentPosition * 1000L
 
         executor.execute {
             val retriever = MediaMetadataRetriever()
@@ -213,8 +233,7 @@ class MainActivity : AppCompatActivity() {
 
                 if (frame == null) {
                     runOnUiThread {
-                        resultText.text = "Could not capture video frame."
-                        ocrButton.isEnabled = true
+                        isScanning = false
                     }
                     return@execute
                 }
@@ -229,53 +248,70 @@ class MainActivity : AppCompatActivity() {
                     frame.height - top
                 )
 
+                frame.recycle()
+
                 val inputImage = InputImage.fromBitmap(crop, 0)
 
                 recognizer.process(inputImage)
                     .addOnSuccessListener { visionText ->
 
-                        val text = visionText.text.trim()
+                        val detectedText = visionText.text.trim()
 
-                        if (text.isEmpty()) {
-                            resultText.text = "No subtitle detected."
+                        val normalized = detectedText
+                            .replace("\\s+".toRegex(), " ")
+                            .trim()
+
+                        if (normalized.isEmpty()) {
+                            blankCount++
+
+                            if (blankCount >= 2) {
+                                lastSubtitle = ""
+                            }
                         } else {
-                            resultText.text =
-                                "Detected:\n\n$text\n\nSpeaking..."
+                            blankCount = 0
 
-                            if (ttsReady) {
-                                val speakResult = tts?.speak(
-                                    text,
-                                    TextToSpeech.QUEUE_FLUSH,
-                                    null,
-                                    "subtitle_voice"
-                                )
+                            if (normalized != lastSubtitle) {
+                                lastSubtitle = normalized
 
-                                if (speakResult == TextToSpeech.ERROR) {
-                                    player?.volume = 1f
-                                    resultText.append("\nTTS error.")
+                                resultText.text =
+                                    "Subtitle detected:\n$detectedText\n\nSpeaking..."
+
+                                if (ttsReady) {
+                                    val speakResult = tts?.speak(
+                                        detectedText,
+                                        TextToSpeech.QUEUE_FLUSH,
+                                        null,
+                                        "automatic_subtitle"
+                                    )
+
+                                    if (speakResult == TextToSpeech.ERROR) {
+                                        player?.volume = 1f
+                                        resultText.append("\nTTS error.")
+                                    }
+                                } else {
+                                    resultText.append(
+                                        "\nHindi TTS is not ready."
+                                    )
                                 }
-                            } else {
-                                resultText.append(
-                                    "\nHindi TTS voice is not ready."
-                                )
                             }
                         }
 
-                        ocrButton.isEnabled = true
+                        crop.recycle()
+                        isScanning = false
                     }
                     .addOnFailureListener { error ->
+                        crop.recycle()
+                        isScanning = false
+
                         resultText.text =
-                            "OCR failed: ${error.localizedMessage}"
-                        player?.volume = 1f
-                        ocrButton.isEnabled = true
+                            "Subtitle error: ${error.localizedMessage}"
                     }
 
             } catch (error: Exception) {
                 runOnUiThread {
+                    isScanning = false
                     resultText.text =
-                        "Error: ${error.localizedMessage}"
-                    player?.volume = 1f
-                    ocrButton.isEnabled = true
+                        "Scan error: ${error.localizedMessage}"
                 }
             } finally {
                 retriever.release()
@@ -284,6 +320,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        handler.removeCallbacks(scanTask)
         tts?.stop()
         player?.volume = 1f
         player?.release()
@@ -292,6 +329,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         tts?.shutdown()
         recognizer.close()
         executor.shutdown()
